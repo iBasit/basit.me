@@ -43,7 +43,7 @@ class Cosmos {
     const g = c.getContext('2d'), t = this.clock, S = Math.min(w / 2, h * 0.8), name = this.els.get(c);
     g.setTransform(d, 0, 0, d, 0, 0);
     g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1; g.fillStyle = '#05060d'; g.fillRect(0, 0, w, h);
-    if (name !== 'hole' && name !== 'galaxy') {
+    if (name !== 'galaxy') {
       g.fillStyle = '#dfe6ff';
       for (const [x, y, z, o] of this.back) { g.globalAlpha = o; g.fillRect(x * w, y * h, z, z); }
     }
@@ -51,17 +51,15 @@ class Cosmos {
     if (name !== 'galaxy') g.translate(w / 2, h / 2);
     const puff = (img, x, y, r, o) => { g.globalAlpha = o; g.drawImage(img, x - r, y - r, r * 2, r * 2); };
     this[name](g, S, t, puff, this.sprites, h);
-    this.fade(g, name, w, h, d);
+    if (name !== 'galaxy') this.fade(g, w, h, d);
   }
 
-  // Blend each scene into the page. Done here because CSS masks are slow on moving canvases.
-  fade(g, name, w, h, d) {
+  // Blend a scene into the page. Done here because CSS masks are slow on moving canvases.
+  fade(g, w, h, d) {
     g.setTransform(d, 0, 0, d, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = 'destination-in';
-    let f;
-    if (name === 'hole') { f = g.createLinearGradient(0, h * 0.88, 0, h); f.addColorStop(0, '#000'); f.addColorStop(1, 'transparent'); }
-    else if (name === 'galaxy') { f = g.createLinearGradient(0, 0, 0, 170); f.addColorStop(0, 'transparent'); f.addColorStop(1, '#000'); }
-    else { g.scale(w / 2, h / 2); f = g.createRadialGradient(1, 1, 0.72, 1, 1, 1); f.addColorStop(0, '#000'); f.addColorStop(1, 'transparent'); g.fillStyle = f; g.fillRect(0, 0, 2, 2); return; }
-    g.fillStyle = f; g.fillRect(0, 0, w, h);
+    g.scale(w / 2, h / 2);
+    const f = g.createRadialGradient(1, 1, 0.72, 1, 1, 1); f.addColorStop(0, '#000'); f.addColorStop(1, 'transparent');
+    g.fillStyle = f; g.fillRect(0, 0, 2, 2);
   }
 
   // A soft round glow, reused for haze, dust and star cores.
@@ -77,105 +75,18 @@ class Cosmos {
     let s = 91;
     const R = () => (s = (s * 16807) % 2147483647) / 2147483647, N = () => (R() + R() + R() - 1.5) / 1.5;
     const add = (n, f) => Array.from({ length: n }, f);
-    this.sky = add(420, () => [R(), R(), R() < 0.06 ? 1.8 : 0.9, 0.25 + R() * 0.6]);
     this.back = add(70, () => [R(), R(), R() < 0.1 ? 1.7 : 0.9, 0.2 + R() * 0.5]);
     this.disc = add(1500, (_, i) => { const r = Math.pow(R(), 0.75); return [r, Math.log(r + 0.08) * 2.6 + (i % 2) * Math.PI + N() * 0.6, N() * 0.05, 0.6 + R() * 0.8]; });
     this.stream = add(1500, (_, i) => [R(), N() * (0.35 + R() * 0.65), i % 3, 0.6 + R() * 0.8]);
     this.wisps = add(260, () => [R() * 6.283, N(), R()]);
   }
 
-  /*
-   * The black hole. Light paths are traced once through curved space, in short
-   * slices so the page stays responsive. Each frame then only moves the gas.
-   */
-  traceHole() {
-    const W = innerWidth < 760 ? 230 : 380, H = Math.round(W * 1.27), D = 15, tilt = 0.115;
-    const ct = Math.cos(tilt), st = Math.sin(tilt);
-    const hole = this.traced = { W: W * 2, H, dark: [], gas: [], row: 0, ready: false };
-    let s = 5; const R = () => (s = (s * 16807) % 2147483647) / 2147483647;
-    hole.rings = Array.from({ length: 64 }, () => {
-      const amp = 0.45 + R() * 0.75, waves = [1, 2, 3, 5, 8].map((k) => [k, R() * 6.283, R() * 0.2]);
-      return Float32Array.from({ length: 257 }, (_, i) => amp + waves.reduce((t, [k, f, m]) => t + Math.sin(i / 256 * 6.283 * k + f) * m, 0));
-    });
-    // Brightness and colour of one patch of gas; the side turning towards us is brighter.
-    const gas = (pixel, r, angle, share) => {
-      const edge = Math.min(1, (r - 2.2) * 2.6) * Math.min(1, (8.2 - r) / 3.6), hot = Math.pow(2.6 / r, 1.25);
-      const v = share * edge * Math.pow(1 - 0.42 * Math.cos(angle) * Math.sqrt(2.4 / r), 2), ring = Math.min(62.99, (r - 2.2) * 10.5);
-      hole.gas.push(pixel, ring, (angle / 6.283 + 2) * 256, v * (0.62 + hot) * 235, v * (0.2 + hot * 0.86) * 190, v * (0.07 + hot * hot * 0.72) * 165);
-      return share * (1 - Math.min(0.85, edge));
-    };
-    const ray = (i, j) => {
-      const u = (i + 0.5) / W * 0.78, v = (H / 2 - j - 0.5) / W * 0.78, l = Math.hypot(u, v, 1);
-      let x = 0, y = D * st, z = -D * ct, a = u / l, b = (v * ct - st) / l, c = (ct + v * st) / l;
-      const hh = (y * c - z * b) ** 2 + (z * a - x * c) ** 2 + (x * b - y * a) ** 2;
-      const right = (j * W * 2 + W + i) * 4, left = (j * W * 2 + W - 1 - i) * 4;
-      let hits = 0, shareR = 1, shareL = 1;
-      for (let n = 0; n < 260; n++) {
-        const q = Math.sqrt(x * x + y * y + z * z);
-        if (q < 1.02) { hole.dark.push(right, left); return; }
-        if (q > D + 1 && n > 20) return;
-        const dt = Math.min(0.055 * q, 0.5), k = -1.5 * hh / (q * q * q * q * q) * dt;
-        a += k * x; b += k * y; c += k * z;
-        const nx = x + a * dt, ny = y + b * dt, nz = z + c * dt;
-        if (y * ny < 0 && hits < 2) {
-          const f = y / (y - ny), px = x + (nx - x) * f, pz = z + (nz - z) * f, r = Math.hypot(px, pz);
-          if (r > 2.2 && r < 8.2) { const p = Math.atan2(pz, px); shareR = gas(right, r, p, shareR); shareL = gas(left, r, Math.PI - p, shareL); hits++; }
-        }
-        x = nx; y = ny; z = nz;
-      }
-    };
-    const slice = () => {
-      const stop = performance.now() + 10;
-      while (hole.row < H && performance.now() < stop) { for (let i = 0; i < W; i++) ray(i, hole.row); hole.row++; }
-      if (hole.row < H) return setTimeout(slice, 0);
-      hole.gas = Float32Array.from(hole.gas);
-      hole.pic = document.createElement('canvas'); hole.pic.width = W * 2; hole.pic.height = H;
-      hole.ink = hole.pic.getContext('2d'); hole.img = hole.ink.createImageData(W * 2, H);
-      hole.sum = new Float32Array(W * 2 * H * 4);
-      hole.bloom = document.createElement('canvas'); hole.bloom.width = 60; hole.bloom.height = 38;
-      hole.ready = true; hole.since = performance.now();
-      this.wake();
-    };
-    slice();
-  }
-
-  hole(g, S, t, puff, sp, h) {
-    if (!this.traced) this.traceHole();
-    const w = g.canvas.clientWidth, o = this.traced;
-    g.fillStyle = '#ffeedd';
-    for (const [x, y, z, a] of this.sky) { g.globalAlpha = a; g.fillRect((x - 0.5) * w, (y - 0.5) * h, z, z); }
-    if (!o.ready) return;
-    const { gas, sum, rings } = o, out = o.img.data;
-    sum.fill(0);
-    const turn = rings.map((_, k) => t * 3.6 / Math.pow(2.2 + k / 10.5, 1.5) / 6.283 * 256);
-    for (let i = 0; i < gas.length; i += 6) {
-      const k = gas[i + 1] | 0, mix = gas[i + 1] - k, p = gas[i];
-      const a = (gas[i + 2] + turn[k]) % 256, a0 = a | 0, b = (gas[i + 2] + turn[k + 1]) % 256, b0 = b | 0, A = rings[k], B = rings[k + 1];
-      const v = (A[a0] + (A[a0 + 1] - A[a0]) * (a - a0)) * (1 - mix) + (B[b0] + (B[b0 + 1] - B[b0]) * (b - b0)) * mix;
-      if (v > 0) { sum[p] += v * gas[i + 3]; sum[p + 1] += v * gas[i + 4]; sum[p + 2] += v * gas[i + 5]; }
-    }
-    for (let p = 0; p < sum.length; p += 4) {
-      const r = sum[p], q = sum[p + 1], b = sum[p + 2];
-      out[p] = r; out[p + 1] = q; out[p + 2] = b; out[p + 3] = Math.max(r, q, b) * 1.3;
-    }
-    for (const p of o.dark) out[p + 3] = 255;
-    o.ink.putImageData(o.img, 0, 0);
-    const phone = w < 760, ww = phone ? w * 1.7 : Math.min(w, 1500), hh = ww * o.H / o.W;
-    const show = this.still.matches ? 1 : Math.min(1, (performance.now() - o.since) / 900);
-    g.save(); g.translate(0, phone ? h * 0.19 : h * 0.215); g.rotate(-0.1);
-    puff(sp.rust, 0, 0, ww * 0.42, 0.16 * show);
-    g.globalCompositeOperation = 'source-over'; g.globalAlpha = show; g.imageSmoothingQuality = 'medium';
-    g.drawImage(o.pic, -ww / 2, -hh / 2, ww, hh);
-    const q = o.bloom.getContext('2d'); q.clearRect(0, 0, 60, 38); q.drawImage(o.pic, 0, 0, 60, 38);
-    g.globalCompositeOperation = 'lighter'; g.globalAlpha = 0.38 * show; g.drawImage(o.bloom, -ww / 2, -hh / 2, ww, hh);
-    g.restore();
-  }
-
-  // The spiral galaxy behind the contact section.
+  // The spiral galaxy at the top of the page.
   buildGalaxy() {
     let s = 7;
     const R = () => (s = (s * 16807) % 2147483647) / 2147483647;
     const N = () => (R() + R() + R() - 1.5) / 1.5;
+    this.sky = Array.from({ length: 420 }, () => [R(), R(), R() < 0.06 ? 1.8 : 0.9, 0.25 + R() * 0.6]);
     const arm = (r, k) => Math.log(r / 0.07) * 2.7 + k * Math.PI;
     const colours = ['#ffe3b8', '#ffd0a8', '#e9e6f4', '#b9d1ff', '#8fb4ff', '#ff86a8'];
     this.stars = colours.map((c) => ({ c, p: [] }));
